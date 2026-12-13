@@ -17,7 +17,10 @@ use gamelib::{App, AppHandler, PluginHost, UserEvent, WindowCreateInfo, WindowHa
 use std::ops::Deref;
 use std::path::Path;
 //use egui_demo_lib::{View, WidgetGallery};
+use crate::gui::Gui;
+use crate::passes::{FRAME, TIME, MAIN_COLOR, PROJ_MATRIX, SCREEN_SIZE, VIEW_MATRIX, VIEW_PROJ_MATRIX};
 use crate::project::Project;
+use crate::render::{PassRegistration, RenderCtx, RenderPass};
 use crate::scene::{SceneInfo, SceneInfoUniforms};
 use gamelib::imgui::Condition::Always;
 use gamelib::imgui::StyleVar;
@@ -28,14 +31,16 @@ use log::debug;
 use math::{Camera, Mat4, Vec2, Vec3, rect_xywh, vec2};
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
-use crate::gui::Gui;
 
 mod error;
 mod experiments;
 mod gui;
+mod passes;
 mod project;
+mod render;
 mod scene;
 mod shader;
+mod token;
 
 /// Global application singleton.
 pub(crate) static APP: App<Game> = App::new();
@@ -73,6 +78,14 @@ impl Config {
     }
 }
 
+struct RenderPassInstance {
+    /// Display name of the render pass, shown in the render passes GUI.
+    name: &'static str,
+    enabled: bool,
+    instance: Box<dyn RenderPass>,
+    priority: i32,
+}
+
 struct Game {
     slang_global_session: slang::GlobalSession,
     width: u32,
@@ -82,24 +95,35 @@ struct Game {
     project: Project,
     camera_control: CameraControl,
     depth_stencil_buffer: gpu::Image,
-    grid_shader: Handle<gpu::GraphicsPipeline>,
-    background_shader: Handle<gpu::GraphicsPipeline>,
     frame_count: u32,
     start_time: std::time::Instant,
     /// Current message in the status bar.
     status: String,
+    /// Render experiments
+    render_ctx: RenderCtx,
+    passes: Vec<RenderPassInstance>,
 }
 
 //--------------------------------------------------------------------------------------------------
 
 impl Default for Game {
     fn default() -> Self {
+        // instantiate all passes, disabled by default
+        let mut passes = Vec::new();
+        for pass in inventory::iter::<PassRegistration> {
+            let instance = (pass.constructor)();
+            passes.push(RenderPassInstance { name: pass.name, enabled: false, instance, priority: pass.priority });
+        }
+        // sort passes by priority
+        passes.sort_by_key(|p| p.priority);
+
+        // instantiate render context
+        let render_ctx = RenderCtx::new(WIDTH, HEIGHT);
+
         Self {
             slang_global_session: slang::GlobalSession::new().unwrap(),
             depth_stencil_buffer: create_depth_buffer(WIDTH, HEIGHT),
             camera_control: CameraControl::default(),
-            grid_shader: get_graphics_pipeline("/shaders/grid.sharc"),
-            background_shader: get_graphics_pipeline("/shaders/background.sharc"),
             frame_count: 0,
             width: WIDTH,
             height: HEIGHT,
@@ -108,62 +132,39 @@ impl Default for Game {
             status: String::new(),
             project: Default::default(),
             gui: Default::default(),
+            render_ctx,
+            passes,
         }
     }
 }
 
 impl Game {
     fn render_scene(&mut self, target: &Image, scene_info: &SceneInfo) {
-        gpu::render(
-            &[gpu::ColorAttachment { image: target, clear: Some([0.0, 0.0, 0.0, 1.0]) }],
-            Some(gpu::DepthStencilAttachment {
-                image: &self.depth_stencil_buffer,
-                depth_clear: Some(1.0),
-                stencil_clear: Some(0),
-            }),
-            |encoder| {
-                // Draw background
-                //let bottom_color = Srgba8::from(self.bg_bottom_color.to_srgba_unmultiplied());
-                //let top_color = Srgba8::from(self.bg_top_color.to_srgba_unmultiplied());
-                if self.cfg.show_background {
-                    if let Ok(background_shader) = self.background_shader.read() {
-                        encoder.bind_graphics_pipeline(&*background_shader);
-                        encoder.draw(
-                            TriangleList,
-                            None,
-                            0..6,
-                            0..1,
-                            root_params! {
-                                scene_uniforms: Ptr<SceneInfoUniforms> = scene_info.gpu,
-                                bottom_color: Srgba8 = Srgba8::new(0x19, 0x19, 0x70, 0xFF),
-                                top_color: Srgba8 = Srgba8::new(0x64, 0x7A, 0xEE, 0xFF)
-                            },
-                        );
-                    }
-                }
 
-                // Draw grid
-                if self.cfg.show_grid {
-                    if let Ok(grid_shader) = self.grid_shader.read() {
-                        encoder.bind_graphics_pipeline(&*grid_shader);
-                        encoder.draw(
-                            TriangleList,
-                            None,
-                            0..6,
-                            0..1,
-                            root_params! {
-                                scene_uniforms: Ptr<SceneInfoUniforms> = scene_info.gpu,
-                                grid_scale: f32 = 100.0
-                            },
-                        );
-                    }
-                }
-            },
-        );
+        // set camera parameters
+        self.render_ctx.set(VIEW_MATRIX, scene_info.view_matrix);
+        self.render_ctx.set(PROJ_MATRIX, scene_info.proj_matrix);
+        self.render_ctx.set(VIEW_PROJ_MATRIX, scene_info.view_proj_matrix);
+        self.render_ctx.set(SCREEN_SIZE, scene_info.screen_size);
+        self.render_ctx.set(FRAME, scene_info.frame);
+        self.render_ctx.set(TIME, scene_info.time);
+
+        // run the passes
+        for pass in self.passes.iter_mut() {
+            if pass.enabled {
+                //let _span = gamelib::span!(pass.name);
+                pass.instance.render(&mut self.render_ctx).unwrap();
+            }
+        }
+
+        if let Ok(color) = self.render_ctx.require_image(MAIN_COLOR) {
+            //info!("blitting main color buffer to target image");
+            gpu::blit_full_image_top_mip_level(color, target);
+        }
     }
 
     fn render_overlay(&mut self, target: &gpu::Image) {
-        let _span = gamelib::span!("render_overlay");
+        /*let _span = gamelib::span!("render_overlay");
         let mut scene = PaintScene::new(Srgba8::TRANSPARENT);
         scene.draw_text(
             vec2(target.width() as f32 - 340.0, 10.0),
@@ -178,7 +179,7 @@ impl Game {
             &TextFormat { size: 20.0, ..Default::default() },
             Srgba8::WHITE,
         );
-        scene.render(target);
+        scene.render(target);*/
     }
 }
 
@@ -228,6 +229,7 @@ impl AppHandler for Game {
         self.width = width;
         self.height = height;
         self.camera_control.resize(width, height);
+        self.render_ctx.set_screen_size(width, height);
         self.depth_stencil_buffer = create_depth_buffer(width, height);
     }
 
@@ -242,6 +244,7 @@ impl AppHandler for Game {
         let frame = self.frame_count;
         self.frame_count += 1;
         let scene_info = SceneInfo::new(&self.camera_control.camera(), time, frame);
+        self.render_ctx.set_scene_info(scene_info.info);
         self.render_scene(target.image, &scene_info);
         gpu::flush();
     }

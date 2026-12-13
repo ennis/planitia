@@ -304,7 +304,7 @@ pub(crate) fn parse_spirv(spv: &[u32]) -> Result<Module, ParseError> {
                 let name = names.get(&result_id).copied().unwrap_or_default().to_string();
                 module.insert_variable(
                     result_id,
-                    VariableInfo { name, sc: storage_class, ty: TypeId(result_type), uniform: false },
+                    VariableInfo { name, storage_class: storage_class, ty: TypeId(result_type), uniform: false },
                 );
             }
             (UntypedVariableKHR, &[result_type, result_id, storage_class, ref _operands @ ..]) => {
@@ -312,7 +312,7 @@ pub(crate) fn parse_spirv(spv: &[u32]) -> Result<Module, ParseError> {
                 let name = names.get(&result_id).copied().unwrap_or_default().to_string();
                 module.insert_variable(
                     result_id,
-                    VariableInfo { name, sc: storage_class, ty: TypeId(result_type), uniform: false },
+                    VariableInfo { name, storage_class: storage_class, ty: TypeId(result_type), uniform: false },
                 );
             }
             (SizeOf, &[ref _operands @ ..]) => {}

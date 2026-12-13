@@ -10,10 +10,7 @@ use ash::prelude::VkResult;
 use ash::vk::{DeviceAddress, Handle};
 use bitflags::bitflags;
 use gpu_allocator::MemoryLocation;
-use gpu_types::{
-    ClearColorValue, Data, ImageAspect, ImageDataLayout, ImageSubresourceLayers, ImageType, ImageUsage, Offset3D,
-    Rect3D, Size3D,
-};
+use gpu_types::{aspects_for_format, ClearColorValue, Data, ImageAspect, ImageDataLayout, ImageSubresourceLayers, ImageType, ImageUsage, Offset3D, Rect3D, Size3D};
 use log::{error, trace};
 pub use render::{DrawIndexedIndirectCommand, DrawIndirectCommand, RenderEncoder};
 use slotmap::new_key_type;
@@ -764,20 +761,35 @@ pub fn upload_image_data<T: Copy>(image: ImageCopyView, size: Size3D, data: &[T]
     });
 }
 
+pub fn create_image_2d(format: VkFormat, width: u32, height: u32) -> Image {
+    let aspects = aspects_for_format(format);
+    let usage = ImageUsage::SAMPLED
+        | ImageUsage::STORAGE
+        | if (aspects & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0 {
+            ImageUsage::DEPTH_STENCIL_ATTACHMENT
+        } else {
+            ImageUsage::COLOR_ATTACHMENT
+        };
+    let create_info = ImageCreateInfo {
+        memory_location: MemoryLocation::GpuOnly,
+        format,
+        width,
+        height,
+        depth: 1,
+        mip_levels: 1,
+        array_layers: 1,
+        usage,
+        type_: ImageType::Image2D,
+        samples: 0,
+    };
+    Image::new(create_info)
+}
+
 pub fn create_image_with_data<T: Copy>(create_info: &ImageCreateInfo, aspect: ImageAspect, data: &[T]) -> Image {
     let image = Image::new(*create_info);
     upload_image_data(
-        ImageCopyView {
-            image: &image,
-            mip_level: 0,
-            origin: Offset3D::ZERO,
-            aspect,
-        },
-        Size3D {
-            width: create_info.width,
-            height: create_info.height,
-            depth: create_info.depth,
-        },
+        ImageCopyView { image: &image, mip_level: 0, origin: Offset3D::ZERO, aspect },
+        Size3D { width: create_info.width, height: create_info.height, depth: create_info.depth },
         data,
     );
     image
@@ -803,6 +815,18 @@ pub fn clear_image(image: &Image, clear_color_value: ClearColorValue) {
     with_cmdbuf(|cb| {
         cb.clear_image(image, clear_color_value);
     });
+}
+
+pub fn clear_image_float(image: &Image, color: [f32; 4]) {
+    clear_image(image, ClearColorValue::Float(color));
+}
+
+pub fn clear_image_uint(image: &Image, color: [u32; 4]) {
+    clear_image(image, ClearColorValue::Uint(color));
+}
+
+pub fn clear_image_int(image: &Image, color: [i32; 4]) {
+    clear_image(image, ClearColorValue::Int(color));
 }
 
 #[inline(never)]

@@ -2,7 +2,7 @@ use crate::{
     Arena, BuildManifest, BuildOptions, EntryPoint, Error, GraphicsState, Module, ModuleDependency, Pipeline,
     PipelineType, get_file_mtime, get_log_options, reflection,
 };
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, anyhow};
 use color_print::cprintln;
 use sharc::gpu_types::vulkan::*;
 use slang::DebugInfoLevel;
@@ -331,7 +331,7 @@ pub(crate) fn compile_slang_module<'a>(
         // infer push constants size and workgroup size from entry points
         let mut push_constants_size = 0;
         let mut workgroup_size = [1u32; 3];
-        let mut stage_flags = VkShaderStageFlags::default();
+        //let mut stage_flags = VkShaderStageFlags::default();
         //let mut all_params = vec![];
 
         // Collect parameter reflection information:
@@ -346,7 +346,7 @@ pub(crate) fn compile_slang_module<'a>(
             let ep = &entry_points[*stage];
             push_constants_size = push_constants_size.max(ep.push_constants_size);
             workgroup_size = ep.workgroup_size;
-            stage_flags |= ep.stage;
+            //stage_flags |= ep.stage;
             match ep.stage {
                 VK_SHADER_STAGE_VERTEX_BIT => vertex = Some(*stage),
                 VK_SHADER_STAGE_FRAGMENT_BIT => fragment = Some(*stage),

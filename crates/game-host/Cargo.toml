@@ -26,6 +26,9 @@ shadertool = { workspace = true }
 slang = { package = "shader-slang", git = "https://github.com/ennis/slang-rs.git", rev = "9959806aeaeed017ab7f9443eafc6149ecfeac28" }
 pathdiff = "0.2.3"
 spirv-reflect = { workspace = true }
+bumpalo = "3.20.4"
+const-fnv1a-hash = "1.1.0"
+inventory = "0.3.25"
 
 [build-dependencies]
 shadertool = { workspace = true }

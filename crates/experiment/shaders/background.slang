@@ -3,7 +3,7 @@ import common;
 import scene_info;
 
 struct RootParams {
-    SceneInfo* scene;
+    float time;
     Srgba8 bottom_color;
     Srgba8 top_color;
 };

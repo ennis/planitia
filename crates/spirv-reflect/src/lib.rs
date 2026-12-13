@@ -314,6 +314,13 @@ pub struct StructType {
     pub fields: Vec<StructField>,
 }
 
+impl StructType {
+    /// Returns the size in bytes of the struct type.
+    pub fn byte_size(&self, m: &Module) -> usize {
+        self.fields.last().and_then(|f| type_byte_size(m, &m[f.ty]).map(|sz| f.offset as usize + sz)).unwrap_or(0)
+    }
+}
+
 /// Describes a field of a structure type.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct StructField {
@@ -342,7 +349,7 @@ pub fn type_byte_size(m: &Module, ty: &TypeInfo) -> Option<usize> {
             Some(elem_stride * len)
         }
         TypeInfo::Struct(ref s) => {
-            s.fields.last().and_then(|f| type_byte_size(m, &m[f.ty]).map(|sz| f.offset as usize + sz))
+            Some(s.byte_size(m))
         }
         _ => None,
     }
@@ -418,7 +425,7 @@ pub struct VariableInfo {
     pub name: String,
     pub ty: TypeId,
     pub uniform: bool,
-    pub sc: spv::StorageClass,
+    pub storage_class: spv::StorageClass,
 }
 
 #[derive(Clone)]

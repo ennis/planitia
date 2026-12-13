@@ -2,7 +2,7 @@
 
 use crate::{BufferCreateInfo, BufferUntyped, BufferUsage, Device, FrameIndex, Ptr, flush, present};
 use gpu_allocator::MemoryLocation;
-use gpu_types::Data;
+use gpu_types::{Data, SharedPtr};
 use log::trace;
 use std::alloc::Layout;
 use std::cell::RefCell;
@@ -41,14 +41,15 @@ struct ThreadLocalAllocator {
     retired: VecDeque<(FrameIndex, BufferUntyped)>,
 }
 
-pub(crate) struct TempAlloc {
-    buffer: VkBuffer,
+/// Represents a frame-temporary allocation.
+pub struct TempAlloc {
+    pub buffer: VkBuffer,
     /// Offset of the allocation inside the buffer.
-    offset: usize,
+    pub offset: usize,
     /// Pointer to the CPU-mapped memory of the buffer.
-    host_addr: *mut u8,
+    pub host_addr: *mut u8,
     /// Device address of the buffer.
-    dev_addr: VkDeviceAddress,
+    pub dev_addr: VkDeviceAddress,
 }
 
 impl ThreadLocalAllocator {
@@ -138,8 +139,14 @@ thread_local! {
 }
 
 #[inline(never)]
-pub fn alloc_temp_layout(layout: Layout) -> TempAlloc {
+pub(crate) fn alloc_temp_layout_raw(layout: Layout) -> TempAlloc {
     TEMP_ALLOCATOR.with(|alloc| alloc.borrow_mut().alloc_raw(layout))
+}
+
+#[inline(never)]
+pub fn alloc_temp_uninit(byte_size: usize) -> SharedPtr<u8> {
+    let TempAlloc { dev_addr, host_addr, .. } = alloc_temp_layout_raw(Layout::from_size_align(byte_size, ALLOC_ALIGNMENT).unwrap());
+    SharedPtr { device: Ptr::new(dev_addr), host: host_addr }
 }
 
 /// Uploads data to a temporary GPU buffer.
@@ -151,7 +158,7 @@ pub fn alloc_temp_layout(layout: Layout) -> TempAlloc {
 /// the validity of the pointer is unspecified. It is the caller's responsibility to synchronize
 /// calls to this function with `end_frame`.
 pub fn alloc_temp<T: Data>(data: &T) -> Ptr<T> {
-    let TempAlloc { dev_addr, host_addr, .. } = alloc_temp_layout(Layout::new::<T>());
+    let TempAlloc { dev_addr, host_addr, .. } = alloc_temp_layout_raw(Layout::new::<T>());
     unsafe {
         ptr::copy_nonoverlapping(data as *const T, host_addr as *mut T, 1);
     }
@@ -167,7 +174,7 @@ pub fn alloc_temp<T: Data>(data: &T) -> Ptr<T> {
 /// the validity of the pointer is unspecified. It is the caller's responsibility to synchronize
 /// calls to this function with `end_frame`.
 pub fn alloc_temp_slice<T: Data>(data: &[T]) -> Ptr<T> {
-    let TempAlloc { dev_addr, host_addr, .. } = alloc_temp_layout(Layout::for_value(data));
+    let TempAlloc { dev_addr, host_addr, .. } = alloc_temp_layout_raw(Layout::for_value(data));
     unsafe {
         ptr::copy_nonoverlapping(data.as_ptr(), host_addr as *mut T, data.len());
     }

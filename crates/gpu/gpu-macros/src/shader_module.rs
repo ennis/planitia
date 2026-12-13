@@ -322,7 +322,7 @@ pub(crate) fn shader_module_impl(
     let options = shadertool::BuildOptions {
         emit_cargo_deps: false,
         emit_debug_information: true, // TODO configure?
-        emit_spirv_binaries: true,
+        emit_spirv_binaries: false,
         emit_reflection: false,
         include_paths: vec![],
         output_directory: None,

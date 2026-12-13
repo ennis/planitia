@@ -895,7 +895,7 @@ fn shader_stage_row_ui(
         for &param in entry_point.params.iter() {
             // filter out non push-constants
             let param_info = &module[param];
-            if param_info.sc != StorageClass::PushConstant {
+            if param_info.storage_class != StorageClass::PushConstant {
                 continue;
             }
 

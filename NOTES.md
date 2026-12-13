@@ -1085,7 +1085,7 @@ They tend to proceed in successive levels of detail. First the global shape of t
 Small terrain features may be abstracted away.
 This means that we should probably decompose terrain into different feature sizes.
 
-Typically highly textured brushes are used to give the appearance of forests. For rougher, barren terrains these tend to be untextured, short strokes that emphasize  
+Typically, highly textured brushes are used to give the appearance of forests. For rougher, barren terrains these tend to be untextured, short strokes that emphasize  
 lighting differences.
 
 Within one hill, they also proceed by layers. E.g. layering a textured brush, then masking out shadowed areas with another textured brush.
@@ -1093,14 +1093,14 @@ Within one hill, they also proceed by layers. E.g. layering a textured brush, th
 For lighting, typically textured brushed strokes are only applied on the lit side of the terrain. Areas in shadow are not painted over and take the shadow color.
 Of course, hills are painted back-to-front.
 
-NOTE: *lighting* is everything. Strokes do not depict the roughness of terrain independently from how the terrain is lit.
+NOTE: *lighting* is everything. Strokes do not depict the roughness of terrain independently of how the terrain is lit.
 Which means that stroke anchor points should most likely depend on the lighting direction.
 
 
 Direction:
 - try rendering with point clouds as input
   - try different point distributions: distribute along curvature, etc.
-- those points will serve as anchors so as to have temporal coherence from frame to frame
+- those points will serve as anchors to have temporal coherence from frame to frame
 - note that for far away terrain, the visible parts of the terrain don't change very much if you change the view direction without changing the view center
   - the most important is to have a relatively coherent / deterministic point placement from one frame to the other when the view center doesn't change a lot
 
@@ -1128,3 +1128,33 @@ What should the library contain?
 - visualization stuff: UNSURE
   - should it be in a separate crate?
   - 3D and UI overlay aren't usually rendered interleaved
+
+# A new framework for experiments
+
+- A GUI is not needed
+  - takes too long to develop anyway
+- Instead, specify rendering pipelines in hot-reloadable scripts
+  - for real this time
+- Can load the geometry in the main application
+- The script may expose individual parameters in the GUI
+
+
+Script:
+- defines render targets and render passes
+- implements the render function
+- nothing rust specific: keep manipulated objects as simple as possible.
+
+Script language?
+- Rust: compile to WASM and run in a VM
+  - keep API minimal for fast compilation
+  - autocompletion, type safety, etc.
+  - poor compile times?
+- Lua
+- Others?
+
+Alternatively, don't use a framework at all
+* start by extracting common parts from all experiments (mesh loading, render targets)
+* allow switching between experiments
+* uniforms should be handled in a common code path
+  * specify a block of named uniforms with a macro
+  * pipeline passes take their uniform values from the block (uniforms are matched by name)

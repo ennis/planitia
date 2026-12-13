@@ -70,7 +70,7 @@ pub use image::*;
 pub use instance::*;
 pub use surface::*;
 pub use swapchain::*;
-pub use temp::{alloc_temp, alloc_temp_slice};
+pub use temp::{alloc_temp, alloc_temp_slice, alloc_temp_uninit};
 pub use query_pool::*;
 
 // proc-macros

@@ -1,4 +1,3 @@
-#![feature(default_field_values)]
 use std::path::PathBuf;
 
 /// Copy Rust stdlib DLLs from the active toolchain's `lib/rustlib/<target>/lib/` directory into

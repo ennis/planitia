@@ -3,7 +3,6 @@ pub mod reflection;
 
 use bitflags::bitflags;
 use std::marker::PhantomData;
-use std::path::Path;
 use std::{fmt, slice};
 use vulkan::*;
 
@@ -747,7 +746,6 @@ pub struct VertexInputState<'a> {
     pub attributes: &'a [VertexInputAttributeDescription] = &[],
 }
 
-
 /// Trait implemented by types that represent vertex data in a vertex buffer.
 pub unsafe trait Vertex: Copy + 'static {
     const ATTRIBUTES: &'static [VertexInputAttributeDescription];
@@ -1159,6 +1157,36 @@ impl<T: ?Sized + 'static> Clone for Ptr<T> {
 }
 
 impl<T: ?Sized + 'static> Copy for Ptr<T> {}
+
+/// Combination of a GPU device address to a buffer and a host pointer to the buffer mapped in the
+/// host address space.
+#[repr(C)]
+pub struct SharedPtr<T: ?Sized + 'static> {
+    pub device: Ptr<T>,
+    pub host: *mut T,
+}
+
+impl<T: ?Sized + 'static> Clone for SharedPtr<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: ?Sized + 'static> Copy for SharedPtr<T> {}
+
+impl<T: ?Sized + 'static> PartialEq for SharedPtr<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.device.raw == other.device.raw && std::ptr::addr_eq(self.host, other.host)
+    }
+}
+
+impl<T: ?Sized + 'static> Eq for SharedPtr<T> {}
+
+impl<T: ?Sized + 'static> fmt::Debug for SharedPtr<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedPtr").field("device", &self.device).field("host", &self.host).finish()
+    }
+}
 
 /// Bindless handle to an image.
 // TODO remove mentions of "bindless" which is confusing. Replace with "GPU handle"?

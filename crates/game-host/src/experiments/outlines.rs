@@ -356,6 +356,9 @@ impl OutlineExperiment {
             return Ok(());
         }
 
+        // ctx.declare_buffer(CONTOUR_RANK_SUCCESSORS, size);
+
+
         let width = color_target.width();
         let height = color_target.height();
 

@@ -69,6 +69,7 @@ impl Drop for Image {
             let mut allocation = mem::take(&mut self.allocation);
             let handle = self.handle;
             let descriptors = self.descriptors;
+            let attachment_view = self.attachment_view;
             Device::instance().delete_after_current_frame(move |device| unsafe {
                 //debug!("dropping image {:?} (handle: {:?})", id, handle);
                 if descriptors.texture != u32::MAX {
@@ -83,8 +84,8 @@ impl Drop for Image {
                 if descriptors.stencil_image != u32::MAX {
                     device.free_resource_descriptor(descriptors.stencil_image);
                 }
-                if !self.attachment_view.is_null() {
-                    device.fns.DestroyImageView(device.vkd, self.attachment_view, ptr::null());
+                if !attachment_view.is_null() {
+                    device.fns.DestroyImageView(device.vkd, attachment_view, ptr::null());
                 }
                 device.fns.DestroyImage(device.vkd, handle, ptr::null());
                 device.free_memory(&mut allocation);

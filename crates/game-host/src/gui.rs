@@ -18,6 +18,7 @@ const TABLE_FLAGS: imgui::TableFlags = imgui::TableFlags::from_bits(
 pub(crate) struct Gui {
     show_shaders_window: bool,
     show_images_window: bool,
+    show_render_passes_window: bool,
     #[serde(skip)]
     status: String,
     fuse_single_field_structs: bool,
@@ -63,7 +64,7 @@ fn entry_point_ui(m: &spirv_reflect::Module, ep: &EntryPoint, ui: &Ui, st: &mut 
         for &param in ep.params.iter() {
             // filter out non push-constants
             let param_info = &m[param];
-            if param_info.sc != spirv_reflect::StorageClass::PushConstant {
+            if param_info.storage_class != spirv_reflect::StorageClass::PushConstant {
                 continue;
             }
             // this should be a pointer to push constants
@@ -541,6 +542,9 @@ impl Game {
                 if ui.menu_item("Images") {
                     self.gui.show_images_window = true;
                 }
+                if ui.menu_item("Render Passes") {
+                    self.gui.show_render_passes_window = true;
+                }
             });
             ui.menu("Options", || {});
         });
@@ -597,6 +601,39 @@ impl Game {
         self.gui.show_images_window = opened;
     }
 
+    fn render_passes_window(&mut self, ui: &Ui) {
+        if !self.gui.show_render_passes_window {
+            return;
+        }
+        let mut opened = self.gui.show_render_passes_window;
+        let mut swap: Option<(usize, usize)> = None;
+        ui.window("Render Passes").opened(&mut opened).size([300.0, 300.0], imgui::Condition::FirstUseEver).build(
+            || {
+                let count = self.passes.len();
+                for (index, entry) in self.passes.iter_mut().enumerate() {
+                    let _token = ui.push_id_int(index as i32);
+                    ui.checkbox(entry.name, &mut entry.enabled);
+                    ui.same_line();
+                    ui.disabled(index == 0, || {
+                        if ui.arrow_button("##up", imgui::Direction::Up) {
+                            swap = Some((index, index - 1));
+                        }
+                    });
+                    ui.same_line();
+                    ui.disabled(index + 1 == count, || {
+                        if ui.arrow_button("##down", imgui::Direction::Down) {
+                            swap = Some((index, index + 1));
+                        }
+                    });
+                }
+            },
+        );
+        if let Some((a, b)) = swap {
+            self.passes.swap(a, b);
+        }
+        self.gui.show_render_passes_window = opened;
+    }
+
     fn status_bar(&mut self, ui: &Ui) {
         const STATUS_BAR_HEIGHT: f32 = 20.0;
         let w = ui.io().display_size[0];
@@ -621,5 +658,6 @@ impl Game {
         self.status_bar(ui);
         self.shaders_window(ui);
         self.images_window(ui);
+        self.render_passes_window(ui);
     }
 }
