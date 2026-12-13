@@ -1,13 +1,17 @@
 use crate::project::{ImageResource, OptimizationLevel, ShaderOptions};
+use crate::render::{Resource, ResourceKind};
 use crate::shader::{CompilationState, EntryPoint, GraphicsPipeline, Pipeline, Shader};
 use crate::{APP, Game};
+use color::Srgba8;
 use gamelib::imgui;
 use gamelib::imgui::Condition::Always;
 use gamelib::imgui::{StyleVar, TreeNodeFlags, Ui};
 use gpu::GraphicsState;
 use gpu::vulkan::*;
+use math::{IVec2, IVec3, IVec4, Mat2, Mat3, Mat4, UVec2, UVec3, UVec4, Vec2, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use spirv_reflect::{ScalarType, StructType, TypeId, TypeInfo, pretty_print_type, type_byte_size};
+use std::collections::HashSet;
 
 const TABLE_FLAGS: imgui::TableFlags = imgui::TableFlags::from_bits(
     imgui::TableFlags::BORDERS.bits() | imgui::TableFlags::ROW_BG.bits() | imgui::TableFlags::RESIZABLE.bits(),
@@ -19,6 +23,8 @@ pub(crate) struct Gui {
     show_shaders_window: bool,
     show_images_window: bool,
     show_render_passes_window: bool,
+    #[serde(default)]
+    show_values_window: bool,
     #[serde(skip)]
     status: String,
     fuse_single_field_structs: bool,
@@ -386,11 +392,7 @@ fn image_resource_ui(ui: &Ui, _st: &mut Gui, image: &mut ImageResource) {
         ui,
         "Type",
         &mut image.ty,
-        &[
-            (gpu::ImageType::Image1D, "1D"),
-            (gpu::ImageType::Image2D, "2D"),
-            (gpu::ImageType::Image3D, "3D"),
-        ],
+        &[(gpu::ImageType::Image1D, "1D"), (gpu::ImageType::Image2D, "2D"), (gpu::ImageType::Image3D, "3D")],
     );
     image_format_combo(ui, "Format", &mut image.format);
     {
@@ -512,6 +514,183 @@ fn shader_param_child_rows_ui(walk: &mut ParamWalk, ui: &Ui, st: &mut Gui) {
     }
 }
 
+/// Button that opens a popup with an `n`x`n` grid of equally-sized inputs. `cols` is column-major.
+fn matrix_editor(ui: &Ui, cols: &mut [f32], n: usize) -> bool {
+    const CELL_WIDTH: f32 = 70.0;
+    if ui.button("Edit...") {
+        ui.open_popup("matrix_popup");
+    }
+    let mut changed = false;
+    ui.popup("matrix_popup", || {
+        for row in 0..n {
+            for col in 0..n {
+                if col > 0 {
+                    ui.same_line();
+                }
+                ui.set_next_item_width(CELL_WIDTH);
+                changed |= ui.input_float(format!("##m{row}{col}"), &mut cols[col * n + row]).build();
+            }
+        }
+    });
+    changed
+}
+
+/*
+fn uint_vector_param_row_ui(ui: &Ui, name: &str, data: &mut [u32], n: usize) -> bool {
+    ui.table_next_column();
+    ui.text(name);
+    ui.table_next_column();
+    ui.text(format!("uvec{}", n));
+    ui.table_next_column();
+    let changed = match n {
+        2 => ui.input_scalar_n(format!("##{}", name), &mut data[0..2]).build(),
+        3 => ui.input_scalar_n(format!("##{}", name), &mut data[0..3]).build(),
+        4 => ui.input_scalar_n(format!("##{}", name), &mut data[0..4]).build(),
+        _ => false,
+    };
+    changed
+}
+
+fn int_vector_param_row_ui(ui: &Ui, name: &str, data: &mut [i32], n: usize) -> bool {
+    ui.table_next_column();
+    ui.text(name);
+    ui.table_next_column();
+    ui.text(format!("ivec{}", n));
+    ui.table_next_column();
+    let changed = match n {
+        2 => ui.input_int2(format!("##{}", name), &mut data[0..2]).build(),
+        3 => ui.input_int3(format!("##{}", name), &mut data[0..3]).build(),
+        4 => ui.input_int4(format!("##{}", name), &mut data[0..4]).build(),
+        _ => false,
+    };
+    changed
+}*/
+
+fn vector_param_row_ui(ui: &Ui, name: &str, data: &mut [f32], n: usize) -> bool {
+    ui.table_next_column();
+    ui.text(name);
+    ui.table_next_column();
+    ui.text(format!("vec{}", n));
+    ui.table_next_column();
+    let changed = match n {
+        2 => ui.input_float2(format!("##{}", name), data.as_mut_array::<2>().unwrap()).build(),
+        3 => ui.input_float3(format!("##{}", name), data.as_mut_array::<3>().unwrap()).build(),
+        4 => ui.input_float4(format!("##{}", name), data.as_mut_array::<4>().unwrap()).build(),
+        _ => false,
+    };
+    ui.table_next_column();
+    changed
+}
+
+fn matrix_param_row_ui<const N: usize>(ui: &Ui, cols: &mut [f32; N], n: usize) -> bool {
+    let mut changed = false;
+    for c in 0..n {
+        changed |= vector_param_row_ui(ui, &format!("col[{}]", c), &mut cols[c * n..(c + 1) * n], n);
+    }
+    changed
+}
+
+fn value_child_rows_ui(ui: &Ui, resource: &mut ResourceKind) -> bool {
+    match resource {
+        ResourceKind::Mat2(m) => matrix_param_row_ui(ui, m.as_mut(), 2),
+        ResourceKind::Mat3(m) => matrix_param_row_ui(ui, m.as_mut(), 3),
+        ResourceKind::Mat4(m) => matrix_param_row_ui(ui, m.as_mut(), 4),
+        _ => false,
+    }
+}
+
+fn resource_type_name(resource: &ResourceKind) -> &'static str {
+    match resource {
+        ResourceKind::Buffer(_) => "buffer",
+        ResourceKind::Image(_) => "image",
+        ResourceKind::I32(_) => "i32",
+        ResourceKind::IVec2(_) => "ivec2",
+        ResourceKind::IVec3(_) => "ivec3",
+        ResourceKind::IVec4(_) => "ivec4",
+        ResourceKind::U32(_) => "u32",
+        ResourceKind::U64(_) => "u64",
+        ResourceKind::UVec2(_) => "uvec2",
+        ResourceKind::UVec3(_) => "uvec3",
+        ResourceKind::UVec4(_) => "uvec4",
+        ResourceKind::F32(_) => "f32",
+        ResourceKind::Vec2(_) => "vec2",
+        ResourceKind::Vec3(_) => "vec3",
+        ResourceKind::Vec4(_) => "vec4",
+        ResourceKind::Mat2(_) => "mat2",
+        ResourceKind::Mat3(_) => "mat3",
+        ResourceKind::Mat4(_) => "mat4",
+        ResourceKind::Srgba8(_) => "srgba8",
+    }
+}
+
+fn value_editor(ui: &Ui, resource: &mut ResourceKind) -> bool {
+    match resource {
+        ResourceKind::I32(v) => ui.input_int("##v", v).build(),
+        ResourceKind::U32(v) => ui.input_scalar("##v", v).build(),
+        ResourceKind::U64(v) => ui.input_scalar("##v", v).build(),
+        ResourceKind::F32(v) => ui.input_float("##v", v).build(),
+        ResourceKind::IVec2(v) => ui.input_int2("##v", v.as_mut()).build(),
+        ResourceKind::IVec3(v) => ui.input_int3("##v", v.as_mut()).build(),
+        ResourceKind::IVec4(v) => ui.input_int4("##v", v.as_mut()).build(),
+        ResourceKind::UVec2(v) => ui.input_scalar_n("##v", v.as_mut()).build(),
+        ResourceKind::UVec3(v) => ui.input_scalar_n("##v", v.as_mut()).build(),
+        ResourceKind::UVec4(v) => ui.input_scalar_n("##v", v.as_mut()).build(),
+        ResourceKind::Vec2(v) => ui.input_float2("##v", v.as_mut()).build(),
+        ResourceKind::Vec3(v) => ui.input_float3("##v", v.as_mut()).build(),
+        ResourceKind::Vec4(v) => ui.input_float4("##v", v.as_mut()).build(),
+        ResourceKind::Mat2(_) | ResourceKind::Mat3(_) | ResourceKind::Mat4(_) => {
+            // Nothing: editor in child rows
+            false
+        }
+        ResourceKind::Srgba8(color) => {
+            let mut a = [color.r, color.g, color.b, color.a].map(|x| x as f32 / 255.0);
+            let c = ui.color_edit4("##v", &mut a);
+            if c {
+                let [r, g, b, al] = a.map(|x| (x * 255.0).round().clamp(0.0, 255.0) as u8);
+                *color = Srgba8::new(r, g, b, al);
+            }
+            c
+        }
+        ResourceKind::Image(image) => {
+            let size = image.image.size();
+            ui.text(format!("Image {}x{}x{} {:?}", size.width, size.height, size.depth, image.image.format()));
+            false
+        }
+        ResourceKind::Buffer(buffer) => {
+            ui.text(format!("Buffer, {} bytes", buffer.buffer.byte_size()));
+            false
+        }
+    }
+}
+
+fn value_row_ui(ui: &Ui, name: &str, resource: &mut ResourceKind, overridden: &mut bool) {
+    let _id = ui.push_id(name);
+    let has_child_rows = match resource {
+        ResourceKind::Mat2(_) | ResourceKind::Mat3(_) | ResourceKind::Mat4(_) => true,
+        _ => false,
+    };
+    ui.table_next_column();
+    if *overridden {
+        ui.table_set_bg_color(imgui::TableBgTarget::ROW_BG0, [0.1, 0.45, 0.15, 0.55]);
+    }
+    let id = ui.tree_node_config(name).flags(TreeNodeFlags::DEFAULT_OPEN).leaf(!has_child_rows).push();
+    ui.table_next_column();
+    ui.text(resource_type_name(resource));
+    ui.table_next_column();
+    let mut changed = value_editor(ui, resource);
+    ui.table_next_column();
+    ui.set_next_item_width(-1.0);
+    if *overridden && ui.small_button("Reset") {
+        *overridden = false;
+    }
+    if id.is_some() && has_child_rows {
+        changed |= value_child_rows_ui(ui, resource);
+    }
+    if changed {
+        *overridden = true;
+    }
+}
+
 impl Game {
     fn main_menu(&mut self, ui: &Ui) {
         ui.main_menu_bar(|| {
@@ -544,6 +723,9 @@ impl Game {
                 }
                 if ui.menu_item("Render Passes") {
                     self.gui.show_render_passes_window = true;
+                }
+                if ui.menu_item("Values") {
+                    self.gui.show_values_window = true;
                 }
             });
             ui.menu("Options", || {});
@@ -634,6 +816,59 @@ impl Game {
         self.gui.show_render_passes_window = opened;
     }
 
+    fn values_window(&mut self, ui: &Ui) {
+        if !self.gui.show_values_window {
+            return;
+        }
+        let mut opened = self.gui.show_values_window;
+
+        ui.window("Values").opened(&mut opened).size([400.0, 300.0], imgui::Condition::FirstUseEver).build(|| {
+            let _style = ui.push_style_var(StyleVar::FramePadding([3.0, 0.0]));
+            let flags = TABLE_FLAGS | imgui::TableFlags::SORTABLE;
+            if let Some(_table) = ui.begin_table_with_flags("values_table", 4, flags) {
+                let mut name_col = imgui::TableColumnSetup::new("Name");
+                name_col.flags = imgui::TableColumnFlags::DEFAULT_SORT;
+                ui.table_setup_column_with(name_col);
+                let mut type_col = imgui::TableColumnSetup::new("Type");
+                ui.table_setup_column_with(type_col);
+                let mut value_col = imgui::TableColumnSetup::new("Value");
+                value_col.flags = imgui::TableColumnFlags::NO_SORT;
+                ui.table_setup_column_with(value_col);
+                let mut reset_col = imgui::TableColumnSetup::new("");
+                reset_col.flags = imgui::TableColumnFlags::WIDTH_FIXED | imgui::TableColumnFlags::NO_SORT;
+                reset_col.init_width_or_weight = 50.0;
+                ui.table_setup_column_with(reset_col);
+                ui.table_headers_row();
+
+                // Sort resource list by name or type
+                let mut by_type = false;
+                let mut descending = false;
+                if let Some(specs) = ui.table_sort_specs_mut() {
+                    if let Some(spec) = specs.specs().iter().next() {
+                        by_type = spec.column_idx() == 1;
+                        descending = spec.sort_direction() == Some(imgui::TableSortDirection::Descending);
+                    }
+                }
+                let mut resources: Vec<_> = self.render_ctx.resources_mut().collect();
+                resources.sort_by(|(name_a, ra), (name_b, rb)| {
+                    let ord = if by_type {
+                        resource_type_name(&ra.kind).cmp(resource_type_name(&rb.kind))
+                    } else {
+                        name_a.cmp(name_b)
+                    };
+                    if descending { ord.reverse() } else { ord }
+                });
+
+                // Add rows
+                for (name, resource) in resources {
+                    value_row_ui(ui, name.string, &mut resource.kind, &mut resource.overridden);
+                }
+            }
+        });
+
+        self.gui.show_values_window = opened;
+    }
+
     fn status_bar(&mut self, ui: &Ui) {
         const STATUS_BAR_HEIGHT: f32 = 20.0;
         let w = ui.io().display_size[0];
@@ -659,5 +894,6 @@ impl Game {
         self.shaders_window(ui);
         self.images_window(ui);
         self.render_passes_window(ui);
+        self.values_window(ui);
     }
 }

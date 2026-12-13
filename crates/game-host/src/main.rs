@@ -16,7 +16,6 @@ use gamelib::render::pipeline_cache::get_graphics_pipeline;
 use gamelib::{App, AppHandler, PluginHost, UserEvent, WindowCreateInfo, WindowHandle, imgui};
 use std::ops::Deref;
 use std::path::Path;
-//use egui_demo_lib::{View, WidgetGallery};
 use crate::gui::Gui;
 use crate::passes::{FRAME, TIME, MAIN_COLOR, PROJ_MATRIX, SCREEN_SIZE, VIEW_MATRIX, VIEW_PROJ_MATRIX};
 use crate::project::Project;
@@ -32,7 +31,6 @@ use math::{Camera, Mat4, Vec2, Vec3, rect_xywh, vec2};
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
 
-mod error;
 mod experiments;
 mod gui;
 mod passes;
@@ -94,7 +92,6 @@ struct Game {
     gui: Gui,
     project: Project,
     camera_control: CameraControl,
-    depth_stencil_buffer: gpu::Image,
     frame_count: u32,
     start_time: std::time::Instant,
     /// Current message in the status bar.
@@ -122,7 +119,6 @@ impl Default for Game {
 
         Self {
             slang_global_session: slang::GlobalSession::new().unwrap(),
-            depth_stencil_buffer: create_depth_buffer(WIDTH, HEIGHT),
             camera_control: CameraControl::default(),
             frame_count: 0,
             width: WIDTH,
@@ -230,7 +226,6 @@ impl AppHandler for Game {
         self.height = height;
         self.camera_control.resize(width, height);
         self.render_ctx.set_screen_size(width, height);
-        self.depth_stencil_buffer = create_depth_buffer(width, height);
     }
 
     fn imgui(&mut self, ui: &mut imgui::Ui) {
@@ -244,7 +239,6 @@ impl AppHandler for Game {
         let frame = self.frame_count;
         self.frame_count += 1;
         let scene_info = SceneInfo::new(&self.camera_control.camera(), time, frame);
-        self.render_ctx.set_scene_info(scene_info.info);
         self.render_scene(target.image, &scene_info);
         gpu::flush();
     }
@@ -260,17 +254,6 @@ impl AppHandler for Game {
     }
 }
 
-//--------------------------------------------------------------------------------------------------
-
-fn create_depth_buffer(width: u32, height: u32) -> Image {
-    Image::new(gpu::ImageCreateInfo {
-        width,
-        height,
-        format: VK_FORMAT_D32_SFLOAT_S8_UINT,
-        usage: gpu::ImageUsage::DEPTH_STENCIL_ATTACHMENT | gpu::ImageUsage::SAMPLED,
-        ..
-    })
-}
 
 //--------------------------------------------------------------------------------------------------
 fn main() {

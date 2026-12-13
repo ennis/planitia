@@ -5,7 +5,8 @@ use color::Srgba8;
 use gpu::vulkan::*;
 use gpu::{MemoryLocation, Size3D};
 use math::{IVec2, IVec3, IVec4, Mat2, Mat3, Mat4, UVec2, UVec3, UVec4, Vec2, Vec3, Vec4};
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::ops::Index;
 //--------------------------------------------------------------------------------------------------
 // Resource names
@@ -82,12 +83,12 @@ impl<T: ValueType> std::hash::Hash for ValueName<T> {
 //--------------------------------------------------------------------------------------------------
 // Resource storage
 
-struct Buffer {
-    buffer: gpu::BufferUntyped,
+pub(crate) struct Buffer {
+    pub(crate) buffer: gpu::BufferUntyped,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
-enum ImageSize {
+pub(crate) enum ImageSize {
     Fixed { width: u32, height: u32 },
     ScreenRelative { width_ratio: f32, height_ratio: f32 },
 }
@@ -105,13 +106,18 @@ impl ImageSize {
     }
 }
 
-struct Image {
-    image: gpu::Image,
+pub(crate) struct Image {
+    pub(crate) image: gpu::Image,
     format: gpu::Format,
     size: ImageSize,
 }
 
-enum Resource {
+pub(crate) struct Resource {
+    pub(crate) kind: ResourceKind,
+    pub(crate) overridden: bool,
+}
+
+pub(crate) enum ResourceKind {
     Buffer(Buffer),
     Image(Image),
     I32(i32),
@@ -138,8 +144,8 @@ enum Resource {
 
 /// Trait implemented by types that can be put on the global board.
 trait ValueTypePrivate: Copy {
-    fn into_resource(self) -> Resource;
-    fn from_resource(item: &Resource) -> Option<&Self>
+    fn into_resource(self) -> ResourceKind;
+    fn from_resource(item: &ResourceKind) -> Option<&Self>
     where
         Self: Sized;
 }
@@ -153,11 +159,11 @@ macro_rules! impl_value_type {
     ($($ty:ty => $variant:ident),* $(,)?) => {
         $(
             impl ValueTypePrivate for $ty {
-                fn into_resource(self) -> Resource {
-                    Resource::$variant(self)
+                fn into_resource(self) -> ResourceKind {
+                    ResourceKind::$variant(self)
                 }
-                fn from_resource(item: &Resource) -> Option<&Self> {
-                    if let Resource::$variant(value) = item { Some(value) } else { None }
+                fn from_resource(resource: &ResourceKind) -> Option<&Self> {
+                    if let ResourceKind::$variant(value) = resource { Some(value) } else { None }
                 }
             }
         )*
@@ -207,23 +213,29 @@ impl RenderCtx {
         self.screen_height = height;
     }
 
-    pub fn set_scene_info(&mut self, scene_info: SceneInfoUniforms) {
-        self.scene_info = Some(scene_info);
-    }
-
-    pub fn require_scene_info(&self) -> anyhow::Result<&SceneInfoUniforms> {
-        self.scene_info.as_ref().ok_or_else(|| anyhow::anyhow!("scene info not set"))
-    }
-
     pub fn set<T: ValueType>(&mut self, name: ValueName<T>, value: T) {
-        self.resources.insert(name.0, value.into_resource());
+        match self.resources.entry(name.0) {
+            Entry::Occupied(mut entry) => {
+                let resource = entry.get_mut();
+                if !resource.overridden {
+                    resource.kind = value.into_resource();
+                }
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(Resource { kind: value.into_resource(), overridden: false });
+            }
+        }
+    }
+
+    pub fn resources_mut(&mut self) -> impl Iterator<Item = (Token<'static>, &mut Resource)> {
+        self.resources.iter_mut().map(|(k, v)| (*k, v))
     }
 
     pub fn declare_render_target(&mut self, name: ImageName, format: gpu::Format) -> anyhow::Result<()> {
         let size = ImageSize::ScreenRelative { width_ratio: 1.0, height_ratio: 1.0 };
         let new_size = size.resolve(self.screen_width, self.screen_height);
         match self.resources.get(&name.0) {
-            Some(Resource::Image(image)) => {
+            Some(Resource { kind: ResourceKind::Image(image), .. }) => {
                 if image.format == format && image.size == size && new_size == image.image.size() {
                     // no need to reallocate
                     return Ok(());
@@ -250,28 +262,29 @@ impl RenderCtx {
             usage,
             ..
         });
-        self.resources.insert(name.0, Resource::Image(Image { image, size, format }));
+        self.resources
+            .insert(name.0, Resource { kind: ResourceKind::Image(Image { image, size, format }), overridden: false });
         Ok(())
     }
 
     pub fn require_image(&self, name: ImageName) -> anyhow::Result<&gpu::Image> {
         match self.resources.get(&name.0) {
-            Some(Resource::Image(image)) => Ok(&image.image),
+            Some(Resource { kind: ResourceKind::Image(image), .. }) => Ok(&image.image),
             _ => bail!("image {:?} not found", name),
         }
     }
 
     pub fn require_buffer(&self, name: BufferName) -> anyhow::Result<&gpu::BufferUntyped> {
         match self.resources.get(&name.0) {
-            Some(Resource::Buffer(buffer)) => Ok(&buffer.buffer),
+            Some(Resource { kind: ResourceKind::Buffer(buffer), .. }) => Ok(&buffer.buffer),
             _ => bail!("buffer {:?} not found", name),
         }
     }
 
     pub fn require_value<T: ValueType>(&self, name: ValueName<T>) -> anyhow::Result<T> {
         match self.resources.get(&name.0) {
-            Some(resource) => {
-                T::from_resource(resource).ok_or_else(|| anyhow::anyhow!("value {:?} has wrong type", name)).copied()
+            Some(Resource { kind, .. }) => {
+                T::from_resource(kind).ok_or_else(|| anyhow::anyhow!("value {:?} has wrong type", name)).copied()
             }
             None => bail!("value {:?} not found", name),
         }
@@ -296,7 +309,7 @@ impl<T: ValueType> Index<ValueName<T>> for RenderCtx {
     type Output = T;
     fn index(&self, name: ValueName<T>) -> &Self::Output {
         match self.resources.get(&name.0) {
-            Some(resource) => T::from_resource(resource).unwrap(),
+            Some(Resource { kind, .. }) => T::from_resource(kind).unwrap(),
             None => panic!("value {:?} not found", name),
         }
     }
@@ -333,6 +346,27 @@ macro_rules! register_pass {
     };
 }
 
+#[macro_export]
+macro_rules! register_pass_function {
+    ($pass_fn:path $(, priority=$priority:expr)?) => {
+        inventory::submit! {
+            $crate::render::PassRegistration {
+                name: ::std::stringify!($pass_fn),
+                priority: 0 $(+ $priority)?,
+                constructor: || -> Box<dyn $crate::render::RenderPass> {
+                    struct PassFn;
+                    impl $crate::render::RenderPass for PassFn {
+                        fn render(&self, ctx: &mut $crate::render::RenderCtx) -> anyhow::Result<()> {
+                            $pass_fn(ctx)
+                        }
+                    }
+                    Box::new(PassFn)
+                },
+            }
+        }
+    };
+}
+
 //--------------------------------------------------------------------------------------------------
 // Helper macro for declaring resource name constants
 
@@ -362,6 +396,7 @@ macro_rules! resource_names {
     (@token_type mat2) => { $crate::render::ValueName<math::Mat2> };
     (@token_type mat3) => { $crate::render::ValueName<math::Mat3> };
     (@token_type mat4) => { $crate::render::ValueName<math::Mat4> };
+    (@token_type srgba8) => { $crate::render::ValueName<color::Srgba8> };
     (@token_type color) => { $crate::render::ValueName<color::Srgba8> };
 }
 
