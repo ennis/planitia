@@ -4,7 +4,7 @@
 //! Parsing of metadata headers stops at the first non-comment line. Empty lines are ignored.
 //!
 //! # Example
-//! ```
+//! ```text
 //! // An example shader file with metadata header
 //! //
 //! // Manifest: shaders.toml

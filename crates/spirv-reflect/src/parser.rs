@@ -29,12 +29,6 @@ struct Header {
     reserved: u32,
 }
 
-struct EntryPointIncomplete<'spv> {
-    execution_model: spv::ExecutionModel,
-    name: String,
-    interface: &'spv [u32],
-}
-
 fn decode_instruction<'a>(stream: &mut &'a [u32]) -> Result<Instruction<'a>, ParseError> {
     assert!(stream.len() >= 1);
     let word_count = (stream[0] >> 16) as usize;

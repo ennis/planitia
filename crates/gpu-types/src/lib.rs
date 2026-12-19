@@ -8,6 +8,7 @@ use vulkan::*;
 
 // Reexports
 //pub use ash::{self, vk};
+pub use vulkan::vk_format_info::*;
 pub use vulkan::{self, VkFormat as Format};
 
 /// Represents data that can be shared with the GPU and accessed in shaders.
@@ -194,144 +195,32 @@ pub fn mip_level_count(width: u32, height: u32) -> u32 {
     (width.max(height) as f32).log2().floor() as u32
 }
 
+/// Returns the byte size of one pixel in the specified format when known.
+///
+/// Returns `None` for block-compressed or multi-planar formats.
+pub fn try_format_pixel_byte_size(fmt: VkFormat) -> Option<u32> {
+    let info = get_format_info(fmt);
+    if info.compressed.is_some() || !info.planes.is_empty() || info.texels_per_block != 1 {
+        None
+    } else {
+        Some(info.block_size)
+    }
+}
+
 /// Returns the byte size of one pixel in the specified format.
 ///
 /// # Panics
 ///
-/// Panics if the format is a block-compressed format.
-pub const fn format_pixel_byte_size(fmt: VkFormat) -> u32 {
-    match fmt {
-        VK_FORMAT_R8_UNORM | VK_FORMAT_R8_SNORM | VK_FORMAT_R8_USCALED | VK_FORMAT_R8_SSCALED | VK_FORMAT_R8_UINT
-        | VK_FORMAT_R8_SINT | VK_FORMAT_R8_SRGB => 1,
-        VK_FORMAT_R8G8_UNORM
-        | VK_FORMAT_R8G8_SNORM
-        | VK_FORMAT_R8G8_USCALED
-        | VK_FORMAT_R8G8_SSCALED
-        | VK_FORMAT_R8G8_UINT
-        | VK_FORMAT_R8G8_SINT
-        | VK_FORMAT_R8G8_SRGB => 2,
-        VK_FORMAT_R5G6B5_UNORM_PACK16
-        | VK_FORMAT_B5G6R5_UNORM_PACK16
-        | VK_FORMAT_R5G5B5A1_UNORM_PACK16
-        | VK_FORMAT_B5G5R5A1_UNORM_PACK16
-        | VK_FORMAT_A1R5G5B5_UNORM_PACK16
-        | VK_FORMAT_R16_UNORM
-        | VK_FORMAT_R16_SNORM
-        | VK_FORMAT_R16_USCALED
-        | VK_FORMAT_R16_SSCALED
-        | VK_FORMAT_R16_UINT
-        | VK_FORMAT_R16_SINT
-        | VK_FORMAT_R16_SFLOAT => 2,
-        VK_FORMAT_R8G8B8_UNORM
-        | VK_FORMAT_R8G8B8_SNORM
-        | VK_FORMAT_R8G8B8_USCALED
-        | VK_FORMAT_R8G8B8_SSCALED
-        | VK_FORMAT_R8G8B8_UINT
-        | VK_FORMAT_R8G8B8_SINT
-        | VK_FORMAT_R8G8B8_SRGB
-        | VK_FORMAT_B8G8R8_UNORM
-        | VK_FORMAT_B8G8R8_SNORM
-        | VK_FORMAT_B8G8R8_USCALED
-        | VK_FORMAT_B8G8R8_SSCALED
-        | VK_FORMAT_B8G8R8_UINT
-        | VK_FORMAT_B8G8R8_SINT
-        | VK_FORMAT_B8G8R8_SRGB => 3,
-        VK_FORMAT_R32_UINT
-        | VK_FORMAT_R32_SINT
-        | VK_FORMAT_R32_SFLOAT
-        | VK_FORMAT_D32_SFLOAT
-        | VK_FORMAT_D24_UNORM_S8_UINT => 4,
-        VK_FORMAT_R8G8B8A8_UNORM
-        | VK_FORMAT_R8G8B8A8_SNORM
-        | VK_FORMAT_R8G8B8A8_USCALED
-        | VK_FORMAT_R8G8B8A8_SSCALED
-        | VK_FORMAT_R8G8B8A8_UINT
-        | VK_FORMAT_R8G8B8A8_SINT
-        | VK_FORMAT_R8G8B8A8_SRGB
-        | VK_FORMAT_B8G8R8A8_UNORM
-        | VK_FORMAT_B8G8R8A8_SNORM
-        | VK_FORMAT_B8G8R8A8_USCALED
-        | VK_FORMAT_B8G8R8A8_SSCALED
-        | VK_FORMAT_B8G8R8A8_UINT
-        | VK_FORMAT_B8G8R8A8_SINT
-        | VK_FORMAT_B8G8R8A8_SRGB
-        | VK_FORMAT_A2B10G10R10_UNORM_PACK32
-        | VK_FORMAT_A2B10G10R10_UINT_PACK32
-        | VK_FORMAT_A2R10G10B10_UNORM_PACK32
-        | VK_FORMAT_A2R10G10B10_UINT_PACK32
-        | VK_FORMAT_R16G16_UNORM
-        | VK_FORMAT_R16G16_SNORM
-        | VK_FORMAT_R16G16_USCALED
-        | VK_FORMAT_R16G16_SSCALED
-        | VK_FORMAT_R16G16_UINT
-        | VK_FORMAT_R16G16_SINT
-        | VK_FORMAT_R16G16_SFLOAT => 4,
-        VK_FORMAT_R32G32_UINT | VK_FORMAT_R32G32_SINT | VK_FORMAT_R32G32_SFLOAT => 8,
-        VK_FORMAT_R32G32B32A32_SFLOAT | VK_FORMAT_R32G32B32A32_UINT | VK_FORMAT_R32G32B32A32_SINT => 16,
-        _ => panic!("unsupported or block-compressed format"),
+/// Panics if the format is not supported by this helper.
+pub fn format_pixel_byte_size(fmt: VkFormat) -> u32 {
+    match try_format_pixel_byte_size(fmt) {
+        Some(size) => size,
+        None => panic!("format does not have a single-plane uncompressed pixel size"),
     }
 }
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum FormatNumericType {
-    SInt,
-    UInt,
-    Float,
-}
-
-pub fn format_numeric_type(fmt: VkFormat) -> FormatNumericType {
-    match fmt {
-        VK_FORMAT_R8_UINT
-        | VK_FORMAT_R8G8_UINT
-        | VK_FORMAT_R8G8B8_UINT
-        | VK_FORMAT_R8G8B8A8_UINT
-        | VK_FORMAT_R16_UINT
-        | VK_FORMAT_R16G16_UINT
-        | VK_FORMAT_R16G16B16_UINT
-        | VK_FORMAT_R16G16B16A16_UINT
-        | VK_FORMAT_R32_UINT
-        | VK_FORMAT_R32G32_UINT
-        | VK_FORMAT_R32G32B32_UINT
-        | VK_FORMAT_R32G32B32A32_UINT
-        | VK_FORMAT_R64_UINT
-        | VK_FORMAT_R64G64_UINT
-        | VK_FORMAT_R64G64B64_UINT
-        | VK_FORMAT_R64G64B64A64_UINT => FormatNumericType::UInt,
-
-        VK_FORMAT_R8_SINT
-        | VK_FORMAT_R8G8_SINT
-        | VK_FORMAT_R8G8B8_SINT
-        | VK_FORMAT_R8G8B8A8_SINT
-        | VK_FORMAT_R16_SINT
-        | VK_FORMAT_R16G16_SINT
-        | VK_FORMAT_R16G16B16_SINT
-        | VK_FORMAT_R16G16B16A16_SINT
-        | VK_FORMAT_R32_SINT
-        | VK_FORMAT_R32G32_SINT
-        | VK_FORMAT_R32G32B32_SINT
-        | VK_FORMAT_R32G32B32A32_SINT
-        | VK_FORMAT_R64_SINT
-        | VK_FORMAT_R64G64_SINT
-        | VK_FORMAT_R64G64B64_SINT
-        | VK_FORMAT_R64G64B64A64_SINT => FormatNumericType::SInt,
-
-        VK_FORMAT_R16_SFLOAT
-        | VK_FORMAT_R16G16_SFLOAT
-        | VK_FORMAT_R16G16B16_SFLOAT
-        | VK_FORMAT_R16G16B16A16_SFLOAT
-        | VK_FORMAT_R32_SFLOAT
-        | VK_FORMAT_R32G32_SFLOAT
-        | VK_FORMAT_R32G32B32_SFLOAT
-        | VK_FORMAT_R32G32B32A32_SFLOAT
-        | VK_FORMAT_R64_SFLOAT
-        | VK_FORMAT_R64G64_SFLOAT
-        | VK_FORMAT_R64G64B64_SFLOAT
-        | VK_FORMAT_R64G64B64A64_SFLOAT => FormatNumericType::Float,
-
-        // TODO
-        _ => FormatNumericType::Float,
-    }
+pub fn format_numeric_type(fmt: VkFormat) -> NumericFormat {
+    get_format_info(fmt).components[0].numeric_format
 }
 
 /// Specifies the image aspect to consider in image operations.

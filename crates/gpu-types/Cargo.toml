@@ -7,7 +7,7 @@ edition = "2024"
 bitflags = "2"
 math = { workspace = true }
 color = { workspace = true, optional = true }
-vulkan = { workspace = true }
+vulkan = { workspace = true, features = ["format_info"] }
 planitia-workspace-hack = { version = "0.1", path = "../../planitia-workspace-hack" }
 serde = { version = "1.0.229", features = ["derive"], optional = true }
 

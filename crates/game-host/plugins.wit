@@ -1,0 +1,301 @@
+package planitia:plugins@1.0.0;
+
+interface host {
+
+}
+
+
+interface gpu {
+  /// Commands operate on the host's current command buffer. The host submits it.
+  /// Resources must remain alive until their last recorded use; the host retains
+  /// them as necessary until GPU execution completes.
+  flags barrier-flags {
+    storage,
+    texture,
+    indirect,
+    uniform
+  }
+
+  /// A Vulkan VkFormat value.
+  type format = s32;
+
+  record size-3d {
+    width: u32,
+    height: u32,
+    depth: u32,
+  }
+
+  record rect {
+    x: s32,
+    y: s32,
+    width: u32,
+    height: u32,
+  }
+
+  record offset-3d {
+    x: s32,
+    y: s32,
+    z: s32,
+  }
+
+  enum image-aspect {
+    all,
+    depth,
+    stencil,
+  }
+
+  flags buffer-usage {
+    uniform-texel,
+    storage-texel,
+    uniform,
+  }
+
+  flags image-usage {
+    sampled,
+    storage,
+    color-attachment,
+    depth-stencil-attachment,
+    input-attachment,
+  }
+
+  enum image-type {
+    image-1d,
+    image-2d,
+    image-3d,
+  }
+
+  record image-info {
+    %type: image-type,
+    usage: image-usage,
+    format: format,
+    size: size-3d,
+    mip-levels: u32,
+    array-layers: u32,
+    samples: u32,
+  }
+
+  /// GPU-only storage. All buffers support storage, transfer, vertex, index,
+  /// indirect and device-address use in addition to the requested usages.
+  resource buffer {
+    constructor(size: u64, usage: buffer-usage);
+    /// The GPU address is valid only while this buffer remains alive.
+    device-address: func() -> u64;
+  }
+
+  resource image {
+    constructor(info: image-info);
+    /// Bindless shader indices; the corresponding image usage is required.
+    texture-handle: func() -> u32;
+    storage-handle: func() -> u32;
+  }
+
+  resource compute-pipeline {
+    constructor();
+  }
+
+  resource graphics-pipeline {
+    constructor();
+  }
+
+  enum filter {
+    nearest,
+    linear,
+  }
+
+  enum address-mode {
+    repeat,
+    mirrored-repeat,
+    clamp-to-edge,
+    clamp-to-border,
+  }
+
+  record sampler-info {
+    mag-filter: filter,
+    min-filter: filter,
+    mipmap-filter: filter,
+    address-u: address-mode,
+    address-v: address-mode,
+    address-w: address-mode,
+    min-lod: f32,
+    max-lod: f32,
+  }
+
+  /// Returns a cached bindless sampler handle. Other sampler options use the
+  /// gpu crate's defaults.
+  register-sampler: func(info: sampler-info) -> u32;
+
+  /// SPIR-V words and their hash identify a module, not a pipeline. The hash is
+  /// an opaque caller-provided cache hint; the host must verify the code on a
+  /// hash match. Entry point and all pipeline state also belong in the cache key.
+  record shader {
+    spirv: list<u32>,
+    hash: u64,
+    entry-point: string,
+  }
+
+  enum topology {
+    triangle-list,
+    triangle-strip,
+    line-list,
+    line-strip,
+    point-list,
+    patch-list,
+  }
+
+  enum cull-mode {
+    none,
+    front,
+    back,
+    front-and-back,
+  }
+
+  enum front-face {
+    clockwise,
+    counter-clockwise,
+  }
+
+  enum compare-op {
+    never,
+    less,
+    equal,
+    less-or-equal,
+    greater,
+    not-equal,
+    greater-or-equal,
+    always,
+  }
+
+  enum blend-factor {
+    zero,
+    one,
+    src-color,
+    one-minus-src-color,
+    dst-color,
+    one-minus-dst-color,
+    src-alpha,
+    one-minus-src-alpha,
+    dst-alpha,
+    one-minus-dst-alpha,
+    constant-color,
+    one-minus-constant-color,
+    constant-alpha,
+    one-minus-constant-alpha,
+    src-alpha-saturate,
+  }
+
+  enum blend-op {
+    add,
+    subtract,
+    reverse-subtract,
+    min,
+    max,
+  }
+
+  record blend-state {
+    src-color: blend-factor,
+    dst-color: blend-factor,
+    color-op: blend-op,
+    src-alpha: blend-factor,
+    dst-alpha: blend-factor,
+    alpha-op: blend-op,
+  }
+
+  flags color-components {
+    red,
+    green,
+    blue,
+    alpha,
+  }
+
+  record color-target {
+    format: format,
+    blend: option<blend-state>,
+    write-mask: color-components,
+  }
+
+  record vertex-attribute {
+    location: u32,
+    format: format,
+    offset: u32,
+  }
+
+  /// One vertex buffer at binding zero, matching the draw commands below.
+  record vertex-input {
+    stride: u32,
+    per-instance: bool,
+    attributes: list<vertex-attribute>,
+  }
+
+  record mesh-shaders {
+    task: option<shader>,
+    mesh: shader,
+  }
+
+  variant pre-rasterization-shaders {
+    vertex(shader),
+    mesh(mesh-shaders),
+  }
+
+  /// The simplified graphics pipeline uses fill mode and no stencil test.
+  record render-state-desc {
+    push-constants-size: u32,
+    vertex-input: option<vertex-input>,
+    cull: cull-mode,
+    front-face: front-face,
+    depth-clamp: bool,
+    depth-format: option<format>,
+    depth-test: bool,
+    depth-write: bool,
+    depth-compare: compare-op,
+    samples: u32,
+    color-targets: list<color-target>,
+    blend-constants: tuple<f32, f32, f32, f32>,
+  }
+
+  /// None means load existing contents; attachments are always stored.
+  record color-attachment {
+    image: borrow<image>,
+    clear: option<tuple<f64, f64, f64, f64>>,
+  }
+
+  record depth-stencil-attachment {
+    image: borrow<image>,
+    depth-clear: option<f64>,
+    stencil-clear: option<u32>,
+  }
+
+  record viewport {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    min-depth: f32,
+    max-depth: f32,
+  }
+
+  create-compute-pipeline: func(compute-shader: shader) -> compute-pipeline;
+  create-graphics-pipeline: func(vertex-shader: shader, fragment-shader: shader, state: render-state-desc) -> graphics-pipeline;
+  create-graphics-mesh-pipeline: func(task-shader: option<shader>, mesh-shader: shader, fragment-shader: shader, state: render-state-desc) -> graphics-pipeline;
+  barrier: func(%flags: barrier-flags);
+  update-buffer: func(buffer: borrow<buffer>, offset: u64, data: list<u8>);
+  copy-buffer: func(source: borrow<buffer>, source-offset: u64, destination: borrow<buffer>, destination-offset: u64, size: u64);
+  upload-image: func(image: borrow<image>, mip-level: u32, aspect: image-aspect, origin: offset-3d, size: size-3d, data: list<u8>);
+  dispatch: func(group-size-x: u32, group-size-y: u32, group-size-z: u32, push-data: list<u8>);
+  begin-rendering: func(colors: list<color-attachment>, depth-stencil: option<depth-stencil-attachment>);
+  end-rendering: func();
+  bind-graphics-pipeline: func(pipeline: graphics-pipeline);
+  bind-compute-pipeline: func(pipeline: compute-pipeline);
+  set-viewport: func(viewport: viewport);
+  set-scissor: func(scissor: rect);
+  draw: func(topology: topology, vertex-buffer: option<borrow<buffer>>, vertex-count: u32, instance-count: u32, first-vertex: u32, first-instance: u32, push-data: list<u8>);
+  draw-indexed: func(topology: topology, index-buffer: borrow<buffer>, vertex-buffer: option<borrow<buffer>>, index-count: u32, instance-count: u32, first-index: u32, vertex-offset: s32, first-instance: u32, push-data: list<u8>);
+  draw-mesh-tasks: func(group-size-x: u32, group-size-y: u32, group-size-z: u32, push-data: list<u8>);
+}
+
+interface render-pass-plugin {
+
+}
+
+world game-host {
+  import gpu;
+}

@@ -176,6 +176,16 @@ impl Image {
         self.size
     }
 
+    /// Returns the number of mip levels.
+    pub fn mip_levels(&self) -> u32 {
+        self.mip_levels
+    }
+
+    /// Returns the number of samples per pixel.
+    pub fn samples(&self) -> u32 {
+        self.samples
+    }
+
     /// Returns the width of the image.
     pub fn width(&self) -> u32 {
         self.size.width

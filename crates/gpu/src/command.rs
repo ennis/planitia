@@ -10,9 +10,12 @@ use ash::prelude::VkResult;
 use ash::vk::{DeviceAddress, Handle};
 use bitflags::bitflags;
 use gpu_allocator::MemoryLocation;
-use gpu_types::{aspects_for_format, ClearColorValue, Data, ImageAspect, ImageDataLayout, ImageSubresourceLayers, ImageType, ImageUsage, Offset3D, Rect3D, Size3D};
+use gpu_types::{
+    ClearColorValue, Data, ImageAspect, ImageDataLayout, ImageSubresourceLayers, ImageType, ImageUsage, Offset3D,
+    Rect3D, Size3D, aspects_for_format,
+};
 use log::{error, trace};
-pub use render::{DrawIndexedIndirectCommand, DrawIndirectCommand, RenderEncoder};
+pub use render::{DetachedRenderEncoder, DrawIndexedIndirectCommand, DrawIndirectCommand, RenderEncoder};
 use slotmap::new_key_type;
 use std::cell::{BorrowMutError, RefCell, RefMut};
 use std::ffi::{CString, c_void};
@@ -64,6 +67,8 @@ pub enum PushDataSource<'a, T: Copy + 'static> {
     IndirectUpload(&'a T),
     /// Write push data directly, without an extra indirection. The shader should expect the root parameters directly in push data.
     Direct(&'a T),
+    /// Write a byte slice directly, without an extra indirection.
+    Slice(&'a [u8]),
 }
 
 impl<T: Copy + 'static> From<Ptr<T>> for PushDataSource<'_, T> {
@@ -84,6 +89,47 @@ pub struct ImmediatePushData<'a, T: Copy + 'static>(pub &'a T);
 impl<'a, T: Copy + 'static> From<ImmediatePushData<'a, T>> for PushDataSource<'a, T> {
     fn from(data: ImmediatePushData<'a, T>) -> Self {
         PushDataSource::Direct(data.0)
+    }
+}
+
+fn set_push_data<T: Data>(cmdbuf: VkCommandBuffer, params: PushDataSource<T>) {
+    // None of the relevant drivers on desktop care about the actual stages,
+    // only if it's graphics, compute, or ray tracing.
+    let device = Device::instance();
+    unsafe {
+        let tmp;
+        let address: *const c_void;
+        let size: usize;
+        match params {
+            PushDataSource::Indirect(p) => {
+                // XXX: move p into a stable variable (tmp), don't make the address point
+                //      directly into `p` as it is a temporary.
+                //      Previously this was `address = &p.raw as *const _` and this crashed
+                //      in release because `params` became invalid after the match.
+                //      We could also match `params` by reference, but I find this cleaner.
+                tmp = p.raw;
+                address = &tmp as *const _ as *const c_void;
+                size = size_of::<DeviceAddress>();
+            }
+            PushDataSource::IndirectUpload(data) => {
+                tmp = gpu::alloc_temp_slice(slice::from_ref(data)).raw;
+                address = &tmp as *const _ as *const c_void;
+                size = size_of::<DeviceAddress>();
+            }
+            PushDataSource::Direct(data) => {
+                address = data as *const _ as *const c_void;
+                size = size_of::<T>();
+            }
+            PushDataSource::Slice(data) => {
+                if data.is_empty() {
+                    return;
+                }
+                address = data.as_ptr() as *const c_void;
+                size = data.len();
+            }
+        };
+        let push_data_info = VkPushDataInfoEXT { offset: 0, data: VkHostAddressRangeConstEXT { address, size }, .. };
+        device.fns.CmdPushDataEXT(cmdbuf, &push_data_info);
     }
 }
 
@@ -136,39 +182,6 @@ impl CommandBuffer {
         }
     }
 
-    /*
-    /// Returns the current command buffer, creating a new one if necessary.
-    ///
-    /// The returned command buffer is ready to record commands.
-    pub(crate) fn get_or_create_command_buffer(&mut self) -> VkCommandBuffer {
-        if let Some(cb) = self.cmdbuf {
-            cb
-        } else {
-            let cb = self.create_command_buffer_raw();
-
-            // setup default dynamic state so validation layers don't complain
-            unsafe {
-                let device = Device::instance();
-            }
-
-            self.cmdbuf = Some(cb);
-            cb
-        }
-    }*/
-
-    /*
-    /// Closes the current command buffer.
-    ///
-    /// This does nothing if there is no current command buffer.
-    pub(crate) fn close_command_buffer(&mut self) {
-        Device::instance().raw().end_command_buffer(cb).unwrap();
-        if let Some(cb) = self.cmdbuf.take() {
-            unsafe {
-            }
-            self.command_buffers_to_submit.push(cb);
-        }
-    }*/
-
     /// Internal function to emit an image memory barrier.
     ///
     /// Mostly used for image layout transitions.
@@ -186,41 +199,6 @@ impl CommandBuffer {
                     ..
                 },
             );
-        }
-    }
-
-    fn set_push_data<T: Data>(&mut self, cmdbuf: VkCommandBuffer, params: PushDataSource<T>) {
-        // None of the relevant drivers on desktop care about the actual stages,
-        // only if it's graphics, compute, or ray tracing.
-        let device = Device::instance();
-        unsafe {
-            let tmp;
-            let address: *const c_void;
-            let size: usize;
-            match params {
-                PushDataSource::Indirect(p) => {
-                    // XXX: move p into a stable variable (tmp), don't make the address point
-                    //      directly into `p` as it is a temporary.
-                    //      Previously this was `address = &p.raw as *const _` and this crashed
-                    //      in release because `params` became invalid after the match.
-                    //      We could also match `params` by reference, but I find this cleaner.
-                    tmp = p.raw;
-                    address = &tmp as *const _ as *const c_void;
-                    size = size_of::<DeviceAddress>();
-                }
-                PushDataSource::IndirectUpload(data) => {
-                    tmp = gpu::alloc_temp_slice(slice::from_ref(data)).raw;
-                    address = &tmp as *const _ as *const c_void;
-                    size = size_of::<DeviceAddress>();
-                }
-                PushDataSource::Direct(data) => {
-                    address = data as *const _ as *const c_void;
-                    size = size_of::<T>();
-                }
-            };
-            let push_data_info =
-                VkPushDataInfoEXT { offset: 0, data: VkHostAddressRangeConstEXT { address, size }, .. };
-            device.fns.CmdPushDataEXT(cmdbuf, &push_data_info);
         }
     }
 
@@ -656,7 +634,7 @@ thread_local! {
 
 /// Runs the closure with a reference to the default command buffer for the current thread.
 ///
-/// If no default cmdbuf exists currently (e.g. after [`take_cmdbuf`]), a new one is created.
+/// If no default cmdbuf exists currently, a new one is created.
 #[inline]
 pub fn with_cmdbuf<R>(f: impl FnOnce(&mut CommandBuffer) -> R) -> R {
     // This has better codegen than calling `f` inside `with`.

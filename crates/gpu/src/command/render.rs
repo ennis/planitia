@@ -1,20 +1,23 @@
 //! Render command encoders
+
+use crate::command::set_push_data;
 use crate::{
     Buffer, BufferUntyped, ClearColorValue, ColorAttachment, CommandBuffer, DepthBias, DepthStencilAttachment, Device,
     GraphicsPipeline, PrimitiveTopology, PushDataSource, Rect2D, is_depth_and_stencil_format,
 };
+use std::marker::PhantomData;
 use std::ops::Range;
 use std::ptr;
 use vulkan::*;
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
 /// A context object to submit commands to a command buffer after a pipeline has been bound to it.
 ///
 /// This is used in `RenderPass::bind_pipeline`.
 pub struct RenderEncoder<'a> {
-    parent: &'a mut CommandBuffer,
+    cmdbuf: VkCommandBuffer,
     render_area: VkRect2D,
+    _phantom: PhantomData<&'a mut ()>,
 }
 
 /// Represents an indirect draw command.
@@ -42,17 +45,32 @@ pub struct DrawIndexedIndirectCommand {
 const _: () = assert!(size_of::<DrawIndexedIndirectCommand>() == size_of::<VkDrawIndexedIndirectCommand>());
 
 impl<'a> RenderEncoder<'a> {
+    /// Detaches this encoder from its borrow of the command buffer.
+    ///
+    /// # Safety
+    ///
+    /// The command buffer must remain alive and must not be submitted or otherwise
+    /// accessed until the returned encoder is dropped.
+    pub unsafe fn detach(self) -> DetachedRenderEncoder {
+        let this = std::mem::ManuallyDrop::new(self);
+        DetachedRenderEncoder {
+            cmdbuf: this.cmdbuf,
+            render_area: this.render_area,
+            _not_send_sync: std::marker::PhantomData,
+        }
+    }
+
     #[inline]
     pub fn set_depth_bias(&mut self, db: Option<DepthBias>) {
         let device = Device::instance();
         unsafe {
             match db {
                 Some(db) => {
-                    device.fns.CmdSetDepthBiasEnable(self.parent.cmdbuf, VK_TRUE);
-                    device.fns.CmdSetDepthBias(self.parent.cmdbuf, db.constant_factor, db.clamp, db.slope_factor);
+                    device.fns.CmdSetDepthBiasEnable(self.cmdbuf, VK_TRUE);
+                    device.fns.CmdSetDepthBias(self.cmdbuf, db.constant_factor, db.clamp, db.slope_factor);
                 }
                 None => {
-                    device.fns.CmdSetDepthBiasEnable(self.parent.cmdbuf, VK_FALSE);
+                    device.fns.CmdSetDepthBiasEnable(self.cmdbuf, VK_FALSE);
                 }
             }
         }
@@ -67,7 +85,7 @@ impl<'a> RenderEncoder<'a> {
         // SAFETY: TBD, but the pipeline should live at least until the current frame has finished executing
         let device = Device::instance();
         unsafe {
-            device.fns.CmdBindPipeline(self.parent.cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.pipeline);
+            device.fns.CmdBindPipeline(self.cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.pipeline);
         }
     }
 
@@ -77,7 +95,7 @@ impl<'a> RenderEncoder<'a> {
         let device = Device::instance();
         unsafe {
             device.fns.CmdSetViewport(
-                self.parent.cmdbuf,
+                self.cmdbuf,
                 0,
                 1,
                 &VkViewport { x, y, width, height, minDepth: min_depth, maxDepth: max_depth },
@@ -103,7 +121,7 @@ impl<'a> RenderEncoder<'a> {
         let device = Device::instance();
         unsafe {
             device.fns.CmdSetScissor(
-                self.parent.cmdbuf,
+                self.cmdbuf,
                 0,
                 1,
                 &VkRect2D { offset: VkOffset2D { x, y }, extent: VkExtent2D { width, height } },
@@ -143,7 +161,7 @@ impl<'a> RenderEncoder<'a> {
         let device = Device::instance();
         unsafe {
             device.fns.CmdClearAttachments(
-                self.parent.cmdbuf,
+                self.cmdbuf,
                 1,
                 &VkClearAttachment {
                     aspectMask: VK_IMAGE_ASPECT_COLOR_BIT,
@@ -168,7 +186,7 @@ impl<'a> RenderEncoder<'a> {
         let device = Device::instance();
         unsafe {
             device.fns.CmdClearAttachments(
-                self.parent.cmdbuf,
+                self.cmdbuf,
                 1,
                 &VkClearAttachment {
                     aspectMask: VK_IMAGE_ASPECT_DEPTH_BIT,
@@ -237,16 +255,16 @@ impl<'a> RenderEncoder<'a> {
         root_params: impl Into<PushDataSource<'params, T>>,
     ) {
         unsafe {
-            self.parent.set_push_data(self.parent.cmdbuf, root_params.into());
+            set_push_data(self.cmdbuf, root_params.into());
             let device = Device::instance();
             if let Some(vertex_buffer) = vertex_buffer {
                 let buffers = [vertex_buffer.handle()];
                 let offsets = [0];
-                device.fns.CmdBindVertexBuffers(self.parent.cmdbuf, 0, 1, buffers.as_ptr(), offsets.as_ptr());
+                device.fns.CmdBindVertexBuffers(self.cmdbuf, 0, 1, buffers.as_ptr(), offsets.as_ptr());
             }
-            device.fns.CmdSetPrimitiveTopology(self.parent.cmdbuf, topology.to_vk_primitive_topology());
+            device.fns.CmdSetPrimitiveTopology(self.cmdbuf, topology.to_vk_primitive_topology());
             device.fns.CmdDraw(
-                self.parent.cmdbuf,
+                self.cmdbuf,
                 vertices.len() as u32,
                 instances.len() as u32,
                 vertices.start,
@@ -266,18 +284,18 @@ impl<'a> RenderEncoder<'a> {
         root_params: impl Into<PushDataSource<'params, T>>,
     ) {
         unsafe {
-            self.parent.set_push_data(self.parent.cmdbuf, root_params.into());
+            set_push_data(self.cmdbuf, root_params.into());
 
             let device = Device::instance();
             if let Some(vertex_buffer) = vertex_buffer {
                 let buffers = [vertex_buffer.handle()];
                 let offsets = [0];
-                device.fns.CmdBindVertexBuffers(self.parent.cmdbuf, 0, 1, buffers.as_ptr(), offsets.as_ptr());
+                device.fns.CmdBindVertexBuffers(self.cmdbuf, 0, 1, buffers.as_ptr(), offsets.as_ptr());
             }
-            device.fns.CmdBindIndexBuffer(self.parent.cmdbuf, index_buffer.handle(), 0, VK_INDEX_TYPE_UINT32);
-            device.fns.CmdSetPrimitiveTopology(self.parent.cmdbuf, topology.to_vk_primitive_topology());
+            device.fns.CmdBindIndexBuffer(self.cmdbuf, index_buffer.handle(), 0, VK_INDEX_TYPE_UINT32);
+            device.fns.CmdSetPrimitiveTopology(self.cmdbuf, topology.to_vk_primitive_topology());
             device.fns.CmdDrawIndexed(
-                self.parent.cmdbuf,
+                self.cmdbuf,
                 index_range.len() as u32,
                 instances.len() as u32,
                 index_range.start,
@@ -296,16 +314,16 @@ impl<'a> RenderEncoder<'a> {
         root_params: impl Into<PushDataSource<'params, T>>,
     ) {
         unsafe {
-            self.parent.set_push_data(self.parent.cmdbuf, root_params.into());
+            set_push_data(self.cmdbuf, root_params.into());
             let device = Device::instance();
             if let Some(vertex_buffer) = vertex_buffer {
                 let buffers = [vertex_buffer.handle()];
                 let offsets = [0];
-                device.fns.CmdBindVertexBuffers(self.parent.cmdbuf, 0, 1, buffers.as_ptr(), offsets.as_ptr());
+                device.fns.CmdBindVertexBuffers(self.cmdbuf, 0, 1, buffers.as_ptr(), offsets.as_ptr());
             }
-            device.fns.CmdSetPrimitiveTopology(self.parent.cmdbuf, topology.to_vk_primitive_topology());
+            device.fns.CmdSetPrimitiveTopology(self.cmdbuf, topology.to_vk_primitive_topology());
             device.fns.CmdDrawIndirect(
-                self.parent.cmdbuf,
+                self.cmdbuf,
                 commands.handle(),
                 draw_range.start as u64 * size_of::<DrawIndirectCommand>() as u64,
                 draw_range.len() as u32,
@@ -324,17 +342,17 @@ impl<'a> RenderEncoder<'a> {
         root_params: impl Into<PushDataSource<'params, T>>,
     ) {
         unsafe {
-            self.parent.set_push_data(self.parent.cmdbuf, root_params.into());
+            set_push_data(self.cmdbuf, root_params.into());
             let device = Device::instance();
             if let Some(vertex_buffer) = vertex_buffer {
                 let buffers = [vertex_buffer.handle()];
                 let offsets = [0];
-                device.fns.CmdBindVertexBuffers(self.parent.cmdbuf, 0, 1, buffers.as_ptr(), offsets.as_ptr());
+                device.fns.CmdBindVertexBuffers(self.cmdbuf, 0, 1, buffers.as_ptr(), offsets.as_ptr());
             }
-            device.fns.CmdBindIndexBuffer(self.parent.cmdbuf, index_buffer.handle(), 0, VK_INDEX_TYPE_UINT32);
-            device.fns.CmdSetPrimitiveTopology(self.parent.cmdbuf, topology.to_vk_primitive_topology());
+            device.fns.CmdBindIndexBuffer(self.cmdbuf, index_buffer.handle(), 0, VK_INDEX_TYPE_UINT32);
+            device.fns.CmdSetPrimitiveTopology(self.cmdbuf, topology.to_vk_primitive_topology());
             device.fns.CmdDrawIndexedIndirect(
-                self.parent.cmdbuf,
+                self.cmdbuf,
                 commands.handle(),
                 draw_range.start as u64 * size_of::<VkDrawIndexedIndirectCommand>() as u64,
                 draw_range.len() as u32,
@@ -353,8 +371,8 @@ impl<'a> RenderEncoder<'a> {
     ) {
         unsafe {
             let device = Device::instance();
-            self.parent.set_push_data(self.parent.cmdbuf, root_params.into());
-            device.fns.CmdDrawMeshTasksEXT(self.parent.cmdbuf, group_count_x, group_count_y, group_count_z);
+            set_push_data(self.cmdbuf, root_params.into());
+            device.fns.CmdDrawMeshTasksEXT(self.cmdbuf, group_count_x, group_count_y, group_count_z);
         }
     }
 
@@ -366,7 +384,90 @@ impl<'a> RenderEncoder<'a> {
     fn do_finish(&mut self) {
         unsafe {
             let device = Device::instance();
-            device.fns.CmdEndRendering(self.parent.cmdbuf);
+            device.fns.CmdEndRendering(self.cmdbuf);
+        }
+    }
+}
+
+/// A `RenderEncoder` detached from the borrow of its command buffer.
+pub struct DetachedRenderEncoder {
+    cmdbuf: VkCommandBuffer,
+    render_area: VkRect2D,
+    _not_send_sync: std::marker::PhantomData<*const ()>,
+}
+
+impl DetachedRenderEncoder {
+    fn as_encoder(&mut self) -> RenderEncoder<'_> {
+        RenderEncoder { cmdbuf: self.cmdbuf, render_area: self.render_area, _phantom: PhantomData }
+    }
+
+    pub fn bind_graphics_pipeline(&mut self, pipeline: &GraphicsPipeline) {
+        self.as_encoder().bind_graphics_pipeline(pipeline);
+    }
+
+    pub fn set_viewport(&mut self, x: f32, y: f32, width: f32, height: f32, min_depth: f32, max_depth: f32) {
+        self.as_encoder().set_viewport(x, y, width, height, min_depth, max_depth);
+    }
+
+    pub fn set_scissor(&mut self, x: i32, y: i32, width: u32, height: u32) {
+        self.as_encoder().set_scissor(x, y, width, height);
+    }
+
+    pub fn set_scissor_to_render_area(&mut self) {
+        self.as_encoder().set_scissor_to_render_area();
+    }
+
+    pub fn draw(
+        &mut self,
+        topology: PrimitiveTopology,
+        vertex_buffer: Option<&BufferUntyped>,
+        vertex_count: u32,
+        instance_count: u32,
+        first_vertex: u32,
+        first_instance: u32,
+        push_data: &[u8],
+    ) {
+        self.as_encoder().draw(
+            topology,
+            vertex_buffer,
+            first_vertex..(first_vertex + vertex_count),
+            first_instance..(first_instance + instance_count),
+            push_data,
+        );
+    }
+
+    pub fn draw_indexed(
+        &mut self,
+        topology: PrimitiveTopology,
+        index_buffer: &Buffer<u32>,
+        vertex_buffer: Option<&BufferUntyped>,
+        index_count: u32,
+        instance_count: u32,
+        first_index: u32,
+        vertex_offset: i32,
+        first_instance: u32,
+        push_data: &[u8],
+    ) {
+        self.as_encoder().draw_indexed(
+            topology,
+            index_buffer,
+            first_index..(first_index + index_count),
+            vertex_buffer,
+            vertex_offset,
+            first_instance..(first_instance + instance_count),
+            push_data,
+        );
+    }
+
+    pub fn draw_mesh_tasks(&mut self, group_count_x: u32, group_count_y: u32, group_count_z: u32, push_data: &[u8]) {
+        self.as_encoder().draw_mesh_tasks(group_count_x, group_count_y, group_count_z, push_data);
+    }
+}
+
+impl Drop for DetachedRenderEncoder {
+    fn drop(&mut self) {
+        unsafe {
+            Device::instance().fns.CmdEndRendering(self.cmdbuf);
         }
     }
 }
@@ -486,9 +587,9 @@ impl CommandBuffer {
             device.fns.CmdBeginRendering(self.cmdbuf, &rendering_info);
         }
 
-        let mut encoder = RenderEncoder { parent: self, render_area };
+        let mut encoder = RenderEncoder { cmdbuf: self.cmdbuf, render_area, _phantom: PhantomData };
         encoder.set_viewport(0.0, 0.0, render_area.extent.width as f32, render_area.extent.height as f32, 0.0, 1.0);
-        encoder.set_scissor(0, 0, render_area.extent.width, render_area.extent.height);
+        encoder.set_scissor_to_render_area();
         encoder
     }
 }

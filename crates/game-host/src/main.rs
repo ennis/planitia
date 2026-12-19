@@ -39,6 +39,7 @@ mod render;
 mod scene;
 mod shader;
 mod token;
+mod bindings;
 
 /// Global application singleton.
 pub(crate) static APP: App<Game> = App::new();

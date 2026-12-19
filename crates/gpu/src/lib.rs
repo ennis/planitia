@@ -29,7 +29,7 @@
 //! These have a non-negligible cost, either in terms of performance (for resource tracking),
 //! or cognitive overhead (for render graphs). All of this to emit barriers with a degree of precision
 //! that is encouraged by the Vulkan API, but is often completely ignored by the underlying driver
-//! (see https://www.sebastianaaltonen.com/blog/no-graphics-api#barriers:~:text=Barriers%20and%20fences)
+//! (see <https://www.sebastianaaltonen.com/blog/no-graphics-api#barriers:~:text=Barriers%20and%20fences>)
 //!
 //! This API layer intentionally refrains from doing any kind of automatic resource usage tracking.
 //! This means that barriers between commands need to be specified by the user, although they have been greatly
@@ -273,7 +273,7 @@ impl ColorAttachment<'_> {
     pub(crate) fn get_vk_clear_color_value(&self) -> VkClearColorValue {
         if let Some(clear_value) = self.clear {
             match format_numeric_type(self.image.format()) {
-                FormatNumericType::UInt => VkClearColorValue {
+                NumericFormat::UINT => VkClearColorValue {
                     uint32: [
                         clear_value[0] as u32,
                         clear_value[1] as u32,
@@ -281,10 +281,11 @@ impl ColorAttachment<'_> {
                         clear_value[3] as u32,
                     ],
                 },
-                FormatNumericType::SInt => VkClearColorValue {
+                NumericFormat::SINT => VkClearColorValue {
                     int32: [clear_value[0] as i32, clear_value[1] as i32, clear_value[2] as i32, clear_value[3] as i32],
                 },
-                FormatNumericType::Float => VkClearColorValue {
+                // Assume float numeric format for the rest (UNORM, SFLOAT, SRGB, etc.).
+                _ => VkClearColorValue {
                     float32: [
                         clear_value[0] as f32,
                         clear_value[1] as f32,
@@ -292,6 +293,7 @@ impl ColorAttachment<'_> {
                         clear_value[3] as f32,
                     ],
                 },
+
             }
         } else {
             VkClearColorValue {

@@ -38,3 +38,28 @@ fn render_background(ctx: &mut RenderCtx) -> anyhow::Result<()> {
 }
 
 register_pass_function!(render_background, priority = 0);
+
+
+// Allow communication between experiments: using identifiers is nice because it decouples each experiment.
+// (there's no need to retrieve and store a reference to the resource).
+//
+// Avoid at all costs: a "render graph" mechanism where it's necessary to plug things explicitly from one
+// pass to the other. Especially if you need to pass runtime handles around (instead of constant identifiers).
+// It's (marginally) interesting from an optimization point of view, but for experiments this is
+// pure unnecessary plumbing: to add a render pass, it's necessary to also modify the thing that coordinates the passes, where it could be automatic.
+//
+// => Goal: reduce "plumbing" code to the minimum
+// => Goal: when adding a feature, you shouldn't need to modify any other part of the code (e.g. add a pass and it automatically shows up in the application, ready for use)
+//
+// => Goal: GUI and interaction with the system, such as picking a file, loading a texture from a file, or saving parameters to a config file, should be
+//          fully automatic and transparent from the experiment implementation.
+//
+// => Goal: if a custom interaction with the viewport or custom GUI are necessary, don't implement it in the experiment plugin; rather, implement it in another plugin
+//          so that it can be reused between different experiments.
+//
+// => Goal: experiments should have full control over the commands sent to the GPU
+//          this is their "raison d'être"
+//    -> no automatic uniform binding, etc. This is opaque, inefficient, and cumbersome to implement anyway
+//
+// => Guideline: avoid proc-macros
+//     They have poor autocompletion. For instance, there's no autocompletion for attributes introduced by a custom derive macro.

@@ -363,7 +363,7 @@ pub(crate) fn compile_slang_module<'a>(
         let fs = fragment.is_some();
         let cs = compute.is_some();
         let type_ = match (ts, ms, vs, fs, cs) {
-            (x, true, false, true, false) => {
+            (_x, true, false, true, false) => {
                 PipelineType::Mesh { task, mesh: mesh.unwrap(), fragment: fragment.unwrap() }
             }
             (false, false, true, true, false) => {

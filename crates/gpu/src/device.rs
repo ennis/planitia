@@ -1139,7 +1139,7 @@ impl Device {
                 && (ds.stencil_read_mask != 0 || ds.stencil_write_mask != 0);
             VkPipelineDepthStencilStateCreateInfo {
                 flags: Default::default(),
-                depthTestEnable: (ds.depth_compare_op != VK_COMPARE_OP_ALWAYS).into(),
+                depthTestEnable: ds.depth_test_enable.into(),
                 depthWriteEnable: ds.depth_write_enable.into(),
                 depthCompareOp: ds.depth_compare_op,
                 stencilTestEnable: stencil_enabled.into(),

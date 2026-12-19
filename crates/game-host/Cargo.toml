@@ -29,6 +29,8 @@ spirv-reflect = { workspace = true }
 bumpalo = "3.20.4"
 const-fnv1a-hash = "1.1.0"
 inventory = "0.3.25"
+wasmtime = "51.0.2"
+wasmtime-wasi = "51.0.2"
 
 [build-dependencies]
 shadertool = { workspace = true }

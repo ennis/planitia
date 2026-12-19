@@ -9,6 +9,8 @@ pub mod vk_video;
 pub mod vk_util;
 #[cfg(feature = "format_info")]
 pub mod vk_format_info;
+#[cfg(feature = "format_info")]
+pub use vk_format_info::get_format_info;
 mod macros;
 mod generated;
 mod entry;
